@@ -7,6 +7,8 @@ A dashboard card for a Tesla Model 3 tracked by [TeslaMate](https://github.com/t
 - the wheels turn while driving (backwards in reverse), the lights are on while driving,
 - the body colour is yours to pick (Model 3 paint presets or any custom colour).
 
+![Tesla card: charging, and with doors, frunk and trunk open (demo values)](docs/card.png)
+
 Below the car: battery with the charge limit marker and range, the charging line (power, current,
 time to full, energy added), lock / doors / windows / frunk / trunk / port / plug / sentry / climate,
 location and odometer, inside and outside temperature, and tire pressures with low-pressure warnings.
