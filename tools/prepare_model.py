@@ -7,12 +7,15 @@ Window_LF_Spatial, Hood_Spatial, Trunk_Spatial, Charge_Cap_Spatial, Selection_LF
 carries one open/close animation. The card drives that animation per part, so it is kept.
 This script:
   * names each wheel's spinning node Wheel_LF_Spin / _LR_ / _RF_ / _RR_ (the card turns those),
-  * drops the US licence plate and the empty marker/placeholder nodes,
+  * drops the US licence plate and the empty marker/placeholder nodes, except the charge port
+    markers (ChargePort, ChargePortCalloutMarker) the card uses to place the plug and cable,
   * writes a GLB with WebP textures (about half the size of the original).
 """
 import sys
 
 import bpy
+
+KEEP = {"ChargePort", "ChargePortCalloutMarker"}
 
 
 def main(src: str, dst: str) -> None:
@@ -32,6 +35,8 @@ def main(src: str, dst: str) -> None:
         objs.remove(plate, do_unlink=True)
     removed = 0
     for o in list(objs):
+        if o.name in KEEP:
+            continue
         if o.type == "EMPTY" and not o.children and not (o.animation_data and o.animation_data.action):
             objs.remove(o, do_unlink=True)
             removed += 1

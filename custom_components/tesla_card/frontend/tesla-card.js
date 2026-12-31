@@ -17,14 +17,14 @@
  *
  * Part of ha-tesla-card, GPL-3.0. Three.js is MIT licensed (vendor/three-LICENSE.txt).
  */
-const THREE_URL = new URL("./vendor/three-0.188.0.min.js", import.meta.url).href;
+const THREE_URL = new URL("./vendor/three-0.188.0-2.min.js", import.meta.url).href;
 const DEFAULT_MODEL = "/local/tesla_card/model3.glb";
 const OPEN_TIME = 4.0; // seconds into the model's animation where everything is open
 const MOVE_SECONDS = 1.1; // time a door / window / lid takes to open or close
 const WHEEL_RADIUS = 0.335; // m
 const MAX_WHEEL_REV = 2.2; // rev/s shown at most (faster just strobes)
 const LAMP_COLOR = "#c4c7cb";
-const WHEEL_FINISHES = { silver: "#80848a", graphite: "#3a3d42" };
+const WHEEL_FINISHES = { silver: "#6e7277", graphite: "#3a3d42" };
 const BAD = new Set(["unavailable", "unknown", "none", ""]);
 const PAINT_MATERIALS = ["Pearl White", "Pearl White - Rough", "Pearl_White", "Pearl_White_-_Rough"];
 
@@ -114,6 +114,8 @@ class CarView {
     this.onStatus = onStatus;
     this.open = {}; // part key -> wanted open (0/1)
     this.wheelSpeed = 0; // rad/s
+    this.plugged = false;
+    this.charging = false;
     this.lights = false;
     this.color = null;
     this._raf = 0;
@@ -258,6 +260,7 @@ class CarView {
     this.setWheelFinish(this.wheelFinish);
     if (this.color) this.setColor(this.color);
     this.setLights(this.lights);
+    this._buildCable(root);
 
     // camera and orbit controls
     const controls = (this.controls = new T.OrbitControls(this.camera, canvas));
@@ -341,6 +344,97 @@ class CarView {
     this.kick();
   }
 
+  // Plug in the charge port with a cable that runs to the ground and fades out; blue waves run
+  // along it towards the car while charging.
+  _buildCable(root) {
+    const T = this.T;
+    const port = root.getObjectByName("ChargePort");
+    const callout = root.getObjectByName("ChargePortCalloutMarker");
+    const cap = root.getObjectByName("Charge_Cap");
+    let at, out;
+    if (port) {
+      at = port.getWorldPosition(new T.Vector3());
+      out = callout ? callout.getWorldPosition(new T.Vector3()).sub(at) : this.left.clone();
+    } else if (cap) {
+      at = new T.Box3().setFromObject(cap).getCenter(new T.Vector3());
+      out = this.left.clone();
+    } else {
+      return;
+    }
+    out.normalize();
+    const up = new T.Vector3(0, 1, 0);
+    const side = new T.Vector3().crossVectors(up, out).normalize();
+    const upO = new T.Vector3().crossVectors(out, side).normalize();
+    // plug frame: z = out of the port, y = up
+    const plug = (this.plug = new T.Group());
+    plug.matrix.makeBasis(side, upO, out).setPosition(at);
+    plug.matrix.decompose(plug.position, plug.quaternion, plug.scale);
+    const plastic = new T.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.1 });
+    const trim = new T.MeshStandardMaterial({ color: 0x8a8d92, roughness: 0.3, metalness: 1 });
+    const along = (geo, from, to) => {
+      // mesh from a Y-axis geometry, stretched between two points of the plug frame
+      const m = new T.Mesh(geo, geo === this._trimGeo ? trim : plastic);
+      const a = new T.Vector3(...from), b = new T.Vector3(...to);
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      return m;
+    };
+    const nose = new T.CylinderGeometry(0.034, 0.034, 0.06, 28);
+    this._trimGeo = new T.CylinderGeometry(0.037, 0.037, 0.008, 28);
+    const grip = new T.CapsuleGeometry(0.027, 0.13, 6, 16);
+    const A = [0, 0, 0.045], B = [0, -0.1, 0.15];
+    plug.add(along(nose, [0, 0, -0.012], [0, 0, 0.048]));
+    plug.add(along(this._trimGeo, [0, 0, 0.044], [0, 0, 0.052]));
+    plug.add(along(grip, A, B));
+    plug.visible = false;
+    this.scene.add(plug);
+    this.root.updateMatrixWorld(true);
+    plug.updateMatrixWorld(true);
+    // cable: from the end of the grip, down to the ground and away from the car
+    const start = new T.Vector3(...B).applyMatrix4(plug.matrixWorld);
+    const dir = new T.Vector3(...B).sub(new T.Vector3(...A)).normalize().transformDirection(plug.matrixWorld);
+    const flat = out.clone().setY(0).normalize();
+    const back = this.front.clone().negate();
+    const ground = (o, b) => at.clone().setY(0.014).addScaledVector(flat, o).addScaledVector(back, b);
+    const curve = new T.CatmullRomCurve3([
+      start,
+      start.clone().addScaledVector(dir, 0.1),
+      ground(0.36, 0.08).setY(0.2),
+      ground(0.55, 0.18),
+      ground(0.95, 0.4),
+      ground(1.45, 0.75),
+      ground(2.0, 1.05),
+    ], false, "centripetal");
+    const mat = new T.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.5, metalness: 0.05, transparent: true });
+    this.cableTime = { value: 0 };
+    this.cableFlow = { value: 0 };
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = this.cableTime;
+      sh.uniforms.uFlow = this.cableFlow;
+      sh.vertexShader = sh.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying float vAlong;")
+        .replace("#include <uv_vertex>", "#include <uv_vertex>\nvAlong = uv.x;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vAlong;\nuniform float uTime;\nuniform float uFlow;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= 1.0 - smoothstep(0.35, 1.0, vAlong);")
+        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          float wave = fract(vAlong * 8.0 + uTime * 0.9);
+          float pulse = smoothstep(0.0, 0.18, wave) * (1.0 - smoothstep(0.18, 0.55, wave));
+          totalEmissiveRadiance += vec3(0.12, 0.5, 1.0) * pulse * uFlow * 3.0;`);
+    };
+    mat.customProgramCacheKey = () => "tesla-card-cable";
+    const cable = new T.Mesh(new T.TubeGeometry(curve, 180, 0.0135, 10, false), mat);
+    cable.renderOrder = 1;
+    plug.attach(cable);
+    this._cableParts = [plastic, trim, mat, nose, this._trimGeo, grip, cable.geometry];
+  }
+
+  setPlug(plugged, charging) {
+    this.plugged = !!plugged;
+    this.charging = !!(plugged && charging);
+    this.kick();
+  }
+
   setWheelSpeed(radPerSec) {
     this.wheelSpeed = radPerSec;
     this.kick();
@@ -384,8 +478,15 @@ class CarView {
   }
 
   // render until nothing moves any more
+  // There is only ever one render loop: a kick while a frame is being drawn (the orbit controls
+  // fire "change" from inside it) just asks that frame to schedule the next one.
   kick() {
-    if (!this.ready || this._raf || this.disposed) return;
+    if (!this.ready || this.disposed) return;
+    if (this._inFrame) {
+      this._again = true;
+      return;
+    }
+    if (this._raf) return;
     this._last = performance.now();
     this._raf = requestAnimationFrame((t) => this._frame(t));
   }
@@ -393,6 +494,16 @@ class CarView {
   _frame(now) {
     this._raf = 0;
     if (this.disposed) return;
+    this._inFrame = true;
+    this._again = false;
+    try {
+      this._draw(now);
+    } finally {
+      this._inFrame = false;
+    }
+  }
+
+  _draw(now) {
     const dt = Math.min(0.1, (now - this._last) / 1000);
     this._last = now;
     let busy = false;
@@ -406,6 +517,22 @@ class CarView {
       }
     }
     if (busy) this.mixer.update(0);
+    if (this.plug) {
+      // the plug goes in once the port door is (nearly) open
+      const port = this.parts.port;
+      const doorOpen = port ? port.t / OPEN_TIME : 1;
+      this.plug.visible = this.plugged && doorOpen > 0.85;
+      const flow = this.cableFlow;
+      const want = this.charging ? 1 : 0;
+      if (flow.value !== want) {
+        flow.value = want > flow.value ? Math.min(want, flow.value + dt * 2) : Math.max(want, flow.value - dt * 2);
+        busy = true;
+      }
+      if (flow.value > 0 && this.plug.visible) {
+        this.cableTime.value = (this.cableTime.value + dt) % (100 / 0.9); // whole wave periods (0.9 Hz)
+        busy = true;
+      }
+    }
     if (this.wheelSpeed) {
       const a = this.wheelSpeed * dt;
       this.wheels.forEach((w, i) => w.rotateOnAxis(this.axles[i], a));
@@ -413,7 +540,7 @@ class CarView {
     }
     if (this.controls.update()) busy = true;
     this.renderer.render(this.scene, this.camera);
-    if ((busy || this.controls._dampingActive) && this._visible) {
+    if ((busy || this._again) && this._visible && !this._raf) {
       this._raf = requestAnimationFrame((t) => this._frame(t));
     }
   }
@@ -425,6 +552,7 @@ class CarView {
     if (this._io) this._io.disconnect();
     if (this.controls) this.controls.dispose();
     if (this.mats) this.mats.forEach((m) => m.dispose());
+    if (this._cableParts) this._cableParts.forEach((x) => x.dispose());
     if (this.scene && this.scene.environment) this.scene.environment.dispose();
     if (this.renderer) {
       this.renderer.dispose();
@@ -729,7 +857,9 @@ class TeslaCard extends HTMLElement {
     }
     v.setOpen("frunk", this.on("frunk"));
     v.setOpen("trunk", this.on("trunk"));
-    v.setOpen("port", this.on("port"));
+    const plugged = this.on("plug");
+    v.setOpen("port", this.on("port") || plugged);
+    v.setPlug(plugged, this.on("charging") || this.state("state") === "charging");
     const kmh = this.num("speed") || 0;
     const reverse = this.state("shift") === "R";
     const w = Math.min(kmh / 3.6 / WHEEL_RADIUS, MAX_WHEEL_REV * 2 * Math.PI);

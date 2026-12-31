@@ -5,6 +5,8 @@ A dashboard card for a Tesla Model 3 tracked by [TeslaMate](https://github.com/t
 
 - doors, windows, frunk, trunk and charge port open and close as they do on the car,
 - the wheels turn while driving (backwards in reverse), the lights are on while driving,
+- when plugged in, a plug sits in the charge port with a cable that fades away; while charging,
+  blue waves run along the cable towards the car,
 - the body colour is yours to pick (Model 3 paint presets or any custom colour).
 
 ![Tesla card: charging, and with doors, frunk and trunk open (demo values)](docs/card.png)
