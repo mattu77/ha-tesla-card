@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Tesla Card",
+        "description": "Dodaje kartę Tesli z modelem 3D (dane z TeslaMate) oraz encję koloru nadwozia."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Już skonfigurowano."
+    }
+  },
+  "entity": {
+    "text": {
+      "body_color": {
+        "name": "Kolor nadwozia"
+      }
+    }
+  }
+}

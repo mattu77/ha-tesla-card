@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Tesla Card",
+        "description": "Adds the Tesla card with a 3D model (TeslaMate data) and a body colour entity."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already set up."
+    }
+  },
+  "entity": {
+    "text": {
+      "body_color": {
+        "name": "Body color"
+      }
+    }
+  }
+}
